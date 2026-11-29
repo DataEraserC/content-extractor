@@ -714,7 +714,11 @@ window.__ModuleLoader__.load({
         return React.createElement('div', { style: { maxWidth: 720 } }, sections)
       }
 
-      var fields = (state.fields || []).map(function (field) {
+      // Named `settingFields`, not `fields`: the login state below (ff2) is
+      // also called `fields`, and a same-scope `var` redeclaration would let
+      // this settings array shadow it — the login card then reads the settings
+      // row count and renders one stray input per setting under the QR code.
+      var settingFields = (state.fields || []).map(function (field) {
         return React.createElement(Field, {
           key: field.key,
           label: (field.label && (field.label.zh || field.label.en)) || field.key,
@@ -736,7 +740,7 @@ window.__ModuleLoader__.load({
       })
 
       sections.push(React.createElement(Card, { key: 'settings', title: t('summary') },
-        fields,
+        settingFields,
         React.createElement('div', { style: { display: 'flex', gap: 8, marginTop: 4 } },
           React.createElement(Button, { variant: 'primary', disabled: busy, onClick: save },
             busy ? t('saving') : t('save')),
