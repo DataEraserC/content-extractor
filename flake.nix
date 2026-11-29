@@ -157,9 +157,21 @@
                 test -f $out/lib/node_modules/dsh-content-extractor/native/libextractor.so
               '';
 
+              # yt-dlp / ffmpeg are spawned by the plugin; buildDshBundle takes
+              # them as the top-level runtimeDeps arg and re-exposes them as
+              # passthru.runtimeDeps, which the dsh composition collects into
+              # the launcher PATH (deepseek-harness pkgs/dsh/composition.nix).
+              # Non-video extractors (articles, posts, replays, direct files)
+              # use plain HTTP and need nothing extra.
+              runtimeDeps = [
+                pkgs.yt-dlp
+                pkgs.ffmpeg
+              ];
+
               meta = meta // {
                 description = "Content extraction for DeepSeek Harness with per-platform login and ffmpeg compression";
                 mainProgram = "dsh-content-extractor";
+                changelog = "https://github.com/DataEraserC/content-extractor/releases";
               };
             });
 
