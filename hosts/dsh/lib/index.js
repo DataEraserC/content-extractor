@@ -169,13 +169,21 @@ function statOf(p) {
 /** Gap between polls while waiting on a human to scan a QR code. */
 const POLL_BACKOFF_MS = 2000
 
+// Inline caps for the open metadata map. Scalars keep a tight cut; JSON values
+// (players, tags, …) get more room because a mid-token slice would hand the
+// model invalid JSON — beyond the cap they degrade to a summary pointer.
+const MAX_SCALAR_CHARS = 400
+const MAX_JSON_CHARS = 8000
+
 /**
  * Render a FetchResult's open metadata map as readable lines.
  *
  * The map is open by design (see lib/content/contract.js): we print the keys we
  * know as labeled lines, then any remaining scalar keys verbatim, so a new
  * extractor's fields show up without touching this function. Nested values
- * (players, tags, …) are JSON-stringified on one line each.
+ * (players, tags, …) are JSON-stringified on one line each — whole while within
+ * MAX_JSON_CHARS, beyond it summarized to a pointer naming the metadata
+ * sidecar, never cut mid-token.
  * @param {object} result - a FetchResult.
  * @returns {string[]} lines.
  */
@@ -199,8 +207,20 @@ export function renderMetadata(result) {
   }
   for (const [key, value] of Object.entries(metadata)) {
     if (seen.has(key) || value === undefined || value === null || value === '') continue
-    const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
-    lines.push(`${key}: ${text.length > 400 ? `${text.slice(0, 400)}…` : text}`)
+    if (typeof value !== 'object') {
+      const text = String(value)
+      lines.push(`${key}: ${text.length > MAX_SCALAR_CHARS ? `${text.slice(0, MAX_SCALAR_CHARS)}…` : text}`)
+      continue
+    }
+    const text = JSON.stringify(value)
+    if (text.length <= MAX_JSON_CHARS) {
+      lines.push(`${key}: ${text}`)
+      continue
+    }
+    const shape = Array.isArray(value) ? 'array' : 'object'
+    const count = Array.isArray(value) ? `${value.length} items` : `${Object.keys(value).length} keys`
+    const metaPath = result.files?.find((file) => file.role === 'metadata')?.path
+    lines.push(`${key}: <json ${shape}, ${count}, ${text.length} chars${metaPath ? ` — full content: ${metaPath}` : ''}>`)
   }
   return lines
 }

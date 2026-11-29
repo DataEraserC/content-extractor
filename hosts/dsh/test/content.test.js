@@ -350,6 +350,39 @@ await check('renderMetadata: known keys labeled, unknown keys pass through verba
   assert.ok(lines.some((line) => line.startsWith('players: [{"uid":1}]')))
 })
 
+await check('renderMetadata: nested values inline whole while within the json cap', () => {
+  // Real-world shape: an astralparty replay's players array — ~1.2 KB compact
+  // JSON for 2 players. The old 400-char scalar cut sliced it mid-token into
+  // invalid JSON (session-acb-dsh-wm turn 1539).
+  const players = [
+    { uid: 1717664, nick: '心系', hero_id: 114, skin: 100114006, gold: 12, stats: { total_damage: 65, pk_damage_max: 10, total_injured: 15, gold: 95, transfer_gold: 20, init_gold: 12, kill_pve_monster: 2, treatment_score: 2, move_point: 56, dice_six_count: 1, final_kill_boss: 1, kills: 2, gold_total: 107 } },
+    { uid: 1564272, nick: '奈亚', hero_id: 102, skin: 100102005, gold: 30, stats: { total_damage: 95, pk_damage_max: 10, total_injured: 15, gold: 133, transfer_gold: 5, init_gold: 6, kill_pve_monster: 7, move_point: 85, dice_six_count: 2, kills: 8, gold_total: 139 } },
+  ]
+  assert.ok(JSON.stringify(players).length > 400, 'fixture must exceed the old scalar cap')
+  const lines = renderMetadata({ metadata: { players } })
+  const value = lines.find((line) => line.startsWith('players: ')).slice('players: '.length)
+  assert.deepEqual(JSON.parse(value), players)
+})
+
+await check('renderMetadata: oversized nested values become a pointer, never a bare cut', () => {
+  const big = Array.from({ length: 60 }, (_, i) => ({ uid: i, nick: `玩家${i}`, stats: { total_damage: 1000 + i, note: 'y'.repeat(200) } }))
+  const metaPath = '/tmp/out/x.meta.json'
+  const lines = renderMetadata({ metadata: { players: big }, files: [{ path: metaPath, role: 'metadata' }] })
+  const value = lines.find((line) => line.startsWith('players: ')).slice('players: '.length)
+  assert.ok(!value.startsWith('['), 'no inline JSON beyond the cap')
+  assert.ok(value.includes('60 items') && value.includes(`full content: ${metaPath}`), `pointer with count and sidecar path, got: ${value}`)
+  // Without a metadata sidecar the pointer must not promise one.
+  const bareValue = renderMetadata({ metadata: { players: big } }).find((line) => line.startsWith('players: ')).slice('players: '.length)
+  assert.ok(!bareValue.includes('full content'), 'no pointer to a sidecar that was not written')
+})
+
+await check('renderMetadata: scalar strings keep the 400-char cut', () => {
+  const lines = renderMetadata({ metadata: { note: 'x'.repeat(500) } })
+  const value = lines.find((line) => line.startsWith('note: ')).slice('note: '.length)
+  assert.equal(value.length, 401)
+  assert.ok(value.endsWith('…'))
+})
+
 // ── http-file naming ────────────────────────────────────────────────────────
 
 await check('fileNameFor: path segment kept, query stripped, content-type fallback', () => {
