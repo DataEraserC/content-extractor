@@ -137,7 +137,7 @@
               # output until it was staged). Stage new files before building, and
               # check the output contains them — a green build is not proof.
 
-              npmDepsHash = "sha256-OfBbltYZqjHS0ccwIyQYXwjOGD3KeeMkw6/xvqyYrWY=";
+              npmDepsHash = "sha256-fc1xClY1vXLFCf7crkj8zYk0xkvVWG5fG02jSS909P4=";
 
               # The plugin ships prebuilt JS (no bundler step).
               dontNpmBuild = true;
