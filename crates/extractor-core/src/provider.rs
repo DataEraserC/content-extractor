@@ -16,12 +16,15 @@
 //! Those descriptors are candidates for the caller to choose from, never an
 //! automatic dispatch — see [`crate::content`].
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::ambient::Ambient;
 use crate::content::ExtractorInfo;
 use crate::cookies;
 use crate::error::{Error, Result};
+use crate::extract::ContentExtractor;
 use crate::session::Session;
 
 // Re-exported so a platform crate can `use extractor_core::provider::{...}` for
@@ -49,6 +52,15 @@ pub trait Provider: Send + Sync {
     /// Defaults to none: a platform may be login-only (a credential source for
     /// another extractor) without hosting extractable content of its own.
     fn extractors(&self) -> Vec<ExtractorInfo> {
+        Vec::new()
+    }
+
+    /// Native implementations for the extractors this platform advertises.
+    ///
+    /// Defaults to none while a platform's content layer is still hosted
+    /// elsewhere; the registry refuses to extract with an advertised descriptor
+    /// that has no implementation here.
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
         Vec::new()
     }
 

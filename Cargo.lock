@@ -170,6 +170,7 @@ name = "extractor-abi"
 version = "0.3.0"
 dependencies = [
  "extractor-core",
+ "libc",
  "platform-astralparty",
  "platform-bilibili",
  "platform-douyin",

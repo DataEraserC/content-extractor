@@ -26,6 +26,7 @@ use serde::Serialize;
 
 use crate::content::{ContentKind, ExtractorInfo};
 use crate::error::{Error, Result};
+use crate::extract::ContentExtractor;
 use crate::model::ChannelInfo;
 use crate::provider::Provider;
 
@@ -48,6 +49,7 @@ pub struct Registry {
     providers: HashMap<String, Arc<dyn Provider>>,
     order: Vec<String>,
     extractors: Vec<ExtractorInfo>,
+    content: HashMap<String, Arc<dyn ContentExtractor>>,
 }
 
 impl Registry {
@@ -59,11 +61,16 @@ impl Registry {
     pub fn new(providers: Vec<Arc<dyn Provider>>) -> Self {
         let order = providers.iter().map(|p| p.info().id.to_string()).collect();
         let mut extractors = Vec::new();
+        let mut content = HashMap::new();
         for provider in &providers {
             extractors.extend(provider.extractors());
+            for implementation in provider.content_extractors() {
+                let id = implementation.descriptor().id.to_string();
+                content.insert(id, implementation);
+            }
         }
         let map = providers.into_iter().map(|p| (p.info().id.to_string(), p)).collect();
-        Self { providers: map, order, extractors }
+        Self { providers: map, order, extractors, content }
     }
 
     /// All platforms, in registration order. `generic` is last so real sites
@@ -104,6 +111,20 @@ impl Registry {
             Error::channel(format!(
                 "unknown extractor '{id}'; known extractors: {}",
                 self.extractors.iter().map(|e| e.id).collect::<Vec<_>>().join(", ")
+            ))
+        })
+    }
+
+    /// The native implementation for an explicitly chosen extractor id.
+    ///
+    /// First checks that the id is advertised, so an unknown id gets the same
+    /// error as [`Self::extractor`]. An advertised id whose content layer has
+    /// not moved to Rust yet fails separately rather than silently falling back.
+    pub fn content_extractor(&self, id: &str) -> Result<&Arc<dyn ContentExtractor>> {
+        self.extractor(id)?;
+        self.content.get(id).ok_or_else(|| {
+            Error::channel(format!(
+                "extractor '{id}' is advertised, but this build has no native content implementation for it"
             ))
         })
     }

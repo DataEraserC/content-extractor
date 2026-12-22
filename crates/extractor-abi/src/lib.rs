@@ -45,6 +45,7 @@
 
 pub mod browser;
 pub mod effect;
+pub mod extract;
 pub mod service;
 
 use std::ffi::CStr;
@@ -174,6 +175,12 @@ fn dispatch(request: &Value) -> Value {
                 let id = require_string(request, "extractor")?;
                 let service = Service::discover();
                 Ok(serde_json::to_value(service.resolve_extractor(&id)?)?)
+            }
+            "extract" => {
+                let request: extractor_core::extract::ExtractRequest =
+                    serde_json::from_value(request.clone())?;
+                let service = Service::discover();
+                Ok(serde_json::to_value(service.extract(&request)?)?)
             }
             "route" => {
                 let url = require_string(request, "url")?;
@@ -390,6 +397,86 @@ mod tests {
         // `channel` as the request field is accepted for accounts.
         let accounts = dispatch(&json!({ "op": "accounts", "channel": "bilibili" }));
         assert_eq!(accounts["ok"], json!(true));
+    }
+
+    #[test]
+    fn extract_requires_an_explicit_id_and_absolute_out_dir() {
+        let missing = dispatch(&json!({
+            "op": "extract",
+            "url": "https://x.com/u/status/42",
+            "outDir": "/tmp"
+        }));
+        assert_eq!(missing["ok"], json!(false));
+        assert_eq!(missing["error"]["kind"], json!("channel"));
+        let message = missing["error"]["message"].as_str().unwrap();
+        assert!(message.contains("explicit \"extractor\" id"), "{message}");
+        assert!(message.contains("twitter.tweet"), "{message}");
+        assert!(message.contains("twitter.video"), "{message}");
+
+        let unknown = dispatch(&json!({
+            "op": "extract",
+            "extractor": "twitter.typo",
+            "url": "https://x.com/u/status/42",
+            "outDir": "/tmp"
+        }));
+        assert_eq!(unknown["ok"], json!(false));
+        assert!(unknown["error"]["message"].as_str().unwrap().contains("known extractors"));
+
+        let relative = dispatch(&json!({
+            "op": "extract",
+            "extractor": "twitter.tweet",
+            "url": "https://x.com/u/status/42",
+            "outDir": "relative/out"
+        }));
+        assert_eq!(relative["ok"], json!(false));
+        assert_eq!(relative["error"]["kind"], json!("channel"));
+        assert!(relative["error"]["message"].as_str().unwrap().contains("outDir must be an absolute path"));
+
+        let missing_out = dispatch(&json!({
+            "op": "extract",
+            "extractor": "twitter.tweet",
+            "url": "https://x.com/u/status/42"
+        }));
+        assert_eq!(missing_out["ok"], json!(false));
+        assert_eq!(missing_out["error"]["kind"], json!("channel"));
+    }
+
+    #[test]
+    fn extract_falls_through_only_when_no_native_implementation_exists() {
+        let response = dispatch(&json!({
+            "op": "extract",
+            "extractor": "bilibili.article",
+            "url": "https://www.bilibili.com/read/cv1/",
+            "outDir": "/tmp"
+        }));
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"]["kind"], json!("channel"));
+        assert!(response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no native content implementation"));
+    }
+
+    #[test]
+    fn extract_reaches_the_native_protocol_before_network() {
+        let dir = std::env::temp_dir().join(format!(
+            "extractor-abi-extract-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let response = dispatch(&json!({
+            "op": "extract",
+            "extractor": "twitter.tweet",
+            "url": "https://example.com/u/status/42",
+            "outDir": dir.display().to_string()
+        }));
+        assert_eq!(response["ok"], json!(false));
+        assert_eq!(response["error"]["kind"], json!("other"));
+        assert!(response["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a Twitter/X status URL or id"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

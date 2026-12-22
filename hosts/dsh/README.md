@@ -59,7 +59,7 @@ the possibilities; `content_extractor` runs the one you named:
   label:    '哔哩哔哩专栏文章',
   kind:     'article',             // one content kind per extractor
   patterns: ['bilibili.com/read/'],// ADVISORY hints, never a dispatch
-  requiresLogin: false,
+  credentials: 'enhances',         // required | enhances | none
   metadataKeys: [...],             // documented extras; the map stays open
   extract(input, opts): Promise<ExtractResult>,
 }
@@ -121,7 +121,10 @@ and rotated. `xiaohongshu.note` writes a `.md` plus downloaded images
 
 Tweet status URLs cannot say whether the tweet is text/photos or a video, so
 `twitter.tweet` and `twitter.video` tie on specificity and the caller picks.
-Both read public tweet JSON from FxEmbed's FxTwitter API
+Their content extraction is native Rust in `platform-twitter`; dsh asks the ABI
+`extract` op first and falls back to the JS implementation only when the linked
+library does not implement that id yet. Both read public tweet JSON from
+FxEmbed's FxTwitter API
 (`api.fxtwitter.com/2/status/<id>`) and download images/videos directly from
 `pbs.twimg.com` / `video.twimg.com`; no X cookies are sent to that third-party
 API, so both declare `credentials: 'none'`. `twitter.tweet` writes a `.md` plus
@@ -130,6 +133,10 @@ downloads the best H.264 MP4 variant (falling back to yt-dlp when the tweet only
 offers HLS), and includes the tweet text in metadata / a `.md` artifact when
 non-empty. Login on channel `twitter` supports `manual` cookie import and
 `browser`; QR/SMS/password are reserved.
+
+Native implementations live in the Rust `platform-*` crates and are reached
+through the ABI `extract` op; the JS module remains the fallback for ids the
+linked library does not implement yet.
 
 Adding a platform (e.g. a Xiaohongshu note getter) is **one directory under
 `lib/content/<platform>/` plus one import and one array entry** in

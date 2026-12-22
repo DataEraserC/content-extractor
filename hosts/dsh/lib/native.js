@@ -31,14 +31,16 @@
 // `NativeError('unavailable', …)` naming what to build or where to point
 // `EXTRACTOR_NATIVE_LIB` — never with a crash on import.
 //
-// ## Why the first buffer is 1 MiB
+// ## Why the first buffer is 1 MiB (32 MiB for `extract`)
 //
 // A retry **re-runs the operation**. For `channels` that is harmless, but for
 // `start` it would mint a second QR code and for `poll` it would double-poll
-// the site's endpoint. So the opening buffer is deliberately generous: real
-// responses are a few kilobytes, and the capped `export` payload (512 KB of
-// cookie text) still fits. The retry path exists only so an unexpected giant
-// response degrades into two calls instead of a wrong answer.
+// the site's endpoint. `extract` is worse still: a retry repeats downloads and
+// writes. So the opening buffer is deliberately generous: real responses are a
+// few kilobytes, the capped `export` payload (512 KB of cookie text) still
+// fits, and `extract` starts at the ceiling because its side effects are not
+// idempotent. The retry path exists only for an unexpected giant response on
+// the read-only credential ops.
 
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -287,7 +289,7 @@ function invokeAsync(fn, op, requestJson) {
   return new Promise((resolve, reject) => {
     // Grow-and-retry: the ABI reports the size it needs, we come back with it.
     // Sized generously up front, so this loop runs its body once in practice.
-    let size = INITIAL_BUFFER
+    let size = op === 'extract' ? MAX_BUFFER : INITIAL_BUFFER
     const attempt = () => {
       let buffer
       try {

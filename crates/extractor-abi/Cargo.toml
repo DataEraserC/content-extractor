@@ -41,3 +41,7 @@ tungstenite = { version = "0.26", default-features = false, features = [
     "handshake",
 ] }
 reqwest = { workspace = true }
+
+# Unix process-group kill for external tools (yt-dlp/ffmpeg).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

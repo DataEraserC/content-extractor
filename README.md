@@ -12,6 +12,8 @@ cx platforms                          # which sites, and how to log in
 cx extractors                         # every content extractor
 cx candidates <url>                   # who COULD handle this (plural, ranked)
 cx resolve bilibili.article           # the descriptor of a chosen one
+cx extract --extractor twitter.tweet https://x.com/user/status/42 -o out
+cx extract --extractor twitter.tweet https://x.com/user/status/42 -o out --json
 cx login start bilibili qr            # -> {"sessionId":…,"challenge":{…}}
 cx login poll <sessionId>             # keep calling until result is done
 cx import bilibili ./cookies.txt      # store a finished credential
@@ -83,7 +85,7 @@ Two boundary tests enforce this on every build:
 
 ## Content kinds and metadata
 
-An extractor advertises `{ id, platform, label, kind, patterns, requiresLogin,
+An extractor advertises `{ id, platform, label, kind, patterns, credentials,
 metadataKeys }`. `id` is `<platform>.<name>` and globally unique.
 
 Results carry an **open string→JSON metadata map**. Common keys are conventions,
@@ -99,7 +101,7 @@ kernel, the tools or the UI. An article adds `text`, `images`, `word_count`,
 | `bilibili.opus` | post | `/opus/…`; same renderer, distinct id and metadata |
 | `bilibili.audio` / `.live` | audio / live | advertised descriptors |
 | `wmpvp.video` / `wmpvp.note` | video / post | one public JSON API; CDN needs a `Referer` |
-| `twitter.tweet` / `twitter.video` | post / video | `/status/<id>` is ambiguous, both tie; FxTwitter public JSON + direct `video.twimg.com` MP4 |
+| `twitter.tweet` / `twitter.video` | post / video | `/status/<id>` is ambiguous, both tie; native Rust extractor: FxTwitter public JSON + direct `video.twimg.com` MP4, yt-dlp fallback for HLS-only |
 | `astralparty.replay` | replay | public protobuf match file; **the file is the deliverable** |
 | `generic.file` | file | direct links, content-type decides the extension |
 | `generic.ytdlp` | video | yt-dlp's 1800-site catalogue as the long tail |
@@ -151,10 +153,11 @@ and a third-party public API that ignore cookies, where sending a jar would just
 leak it to a third party.
 
 Credentials are scoped to the **host**, which is a separate question from which
-extractor runs: an article and a video on bilibili share one jar. Extractors that
-fetch directly convert the materialized Netscape file into a `Cookie:` header
-with domain/path/secure/expiry filtering (`hosts/dsh/lib/content/cookies.js`), so
-a cookie for one site never rides along to another. The header is a credential:
+extractor runs: an article and a video on bilibili share one jar. Native
+extractors receive a `Cookie:` header built by `extractor-core::cookies` with
+domain/path/secure/expiry filtering, so a cookie for one site never rides along
+to another; the remaining JS extractors use the same rules in
+`hosts/dsh/lib/content/cookies.js`. The header is a credential:
 it goes into the request and never into a result, metadata, or log.
 
 ## Login: platform × method
@@ -191,6 +194,47 @@ sessions/<id>.json           in-flight login sessions, mode 0600
 Sessions are files because the flows are multi-step while the callers are
 one-shot CLI invocations and stateless HTTP requests.
 
+## Native extraction protocol
+
+Extraction is split at one boundary:
+
+* `extractor-core::extract` and the `platform-*` content modules are pure
+  protocol: an extractor declares what to fetch, parses responses, projects the
+  open metadata map and chooses output names. Every effect goes through an
+  injected `ExtractContext` (HTTP, download, file write, external tool call,
+  deadline, URL-scoped cookie header).
+* `extractor-abi` owns those effects for a real machine: bounded HTTP, streaming
+  downloads with temp-file cleanup, writes confined to the request `outDir`, and
+  external tools with a deadline and process-group kill. Cookie headers are
+  attached only when the descriptor says credentials help, and only for matching
+  hosts.
+* `extractor-cli`, the C ABI and the dsh adapter are thin interfaces over the
+  same request/result shape.
+
+`twitter.tweet` and `twitter.video` are the first native Rust implementations;
+dsh asks the ABI for an explicit extractor first and falls back to its JS body
+only when this build has no native implementation for that id yet.
+
+The `extract` request/response shape is stable:
+
+```json
+{
+  "op": "extract",
+  "extractor": "twitter.video",
+  "url": "https://x.com/user/status/42",
+  "id": "",
+  "options": { "images": false, "format": "bv*+ba/b" },
+  "outDir": "/absolute/output/dir",
+  "timeoutMs": 600000
+}
+```
+
+`options` accepts `params` as a legacy alias. The result is
+`{ kind, source, files: [{ path, role, bytes? }], metadata, extra }` plus optional
+`accountId` / `attempt`. `source` carries `extractor`, `platform`, `url` and
+`id`; file paths stay under `outDir`. The CLI prints human-readable text by
+default and `{"ok":true,"result":…}` with `--json`.
+
 ## C ABI
 
 Two symbols, JSON in, JSON out:
@@ -208,8 +252,9 @@ and retry when it exceeds your buffer. Note the unit is **bytes**, not JS
 `String.length`.
 
 Ops: `platforms` (alias `channels`), `extractors`, `candidates`, `resolve`,
-`route`, `status`, `accounts`, `start`, `browse`, `poll`, `submit`, `import`,
-`check`, `pin`, `logout`, `clear`, `cancel`, `export`, `materialize`, `sweep`.
+`extract`, `route`, `status`, `accounts`, `start`, `browse`, `poll`, `submit`,
+`import`, `check`, `pin`, `logout`, `clear`, `cancel`, `export`, `materialize`,
+`sweep`.
 
 Every response is `{"ok":true,"result":…}` or
 `{"ok":false,"error":{"kind":…,"message":…}}` with `kind` one of `channel`,
@@ -219,7 +264,11 @@ Every response is `{"ok":true,"result":…}` or
 ## Security
 
 * No response ever contains a cookie value. Only `export` / `materialize` return
-  secret text, and they exist to feed an extractor's cookie file.
+  secret text, and they exist to feed an extractor's cookie file. Native
+  `extract` results and errors never include cookie headers.
+* Extraction writes are confined to the request's `outDir`; returned file paths
+  are checked against that directory. Extractors with `credentials: none` (the
+  Twitter/X extractors) receive no cookie jar at all.
 * The one cookie-derived value a host may render is a **count**.
 * Errors carry status codes and truncated bodies only.
 * Session files are `0600` inside `0700` directories; ids are validated before

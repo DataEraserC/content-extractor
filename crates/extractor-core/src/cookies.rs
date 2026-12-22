@@ -189,6 +189,67 @@ pub fn header_from_netscape(text: &str) -> String {
     pairs.join("; ")
 }
 
+/// Build a `Cookie:` request header for one URL from a Netscape jar.
+///
+/// Rows are filtered by the request URL's host using Netscape rules: a
+/// leading dot matches the domain and its subdomains, otherwise exact match;
+/// `secure` rows only ride over https; expired rows are dropped; paths must
+/// prefix the request path. The result is a secret like
+/// [`header_from_netscape`], so callers send it only to the matching site and
+/// never put it in results or errors.
+pub fn cookie_header_for_url(text: &str, url: &str, now_unix: i64) -> String {
+    let Some((https, host, path)) = request_url_parts(url) else {
+        return String::new();
+    };
+    let mut pairs = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for cookie in parse_netscape(text) {
+        let domain = cookie.domain.to_ascii_lowercase();
+        let clean = domain.strip_prefix('.').unwrap_or(&domain);
+        let matches = if domain.starts_with('.') {
+            host == clean || host.ends_with(&format!(".{clean}"))
+        } else {
+            host == clean
+        };
+        if !matches {
+            continue;
+        }
+        if cookie.secure && !https {
+            continue;
+        }
+        if cookie.expires > 0 && cookie.expires <= now_unix {
+            continue;
+        }
+        let cookie_path = if cookie.path.is_empty() { "/" } else { cookie.path.as_str() };
+        if !path.starts_with(cookie_path) {
+            continue;
+        }
+        if seen.iter().any(|name| name == &cookie.name) {
+            continue;
+        }
+        seen.push(cookie.name.clone());
+        pairs.push(format!("{}={}", cookie.name, cookie.value));
+    }
+    pairs.join("; ")
+}
+
+/// Split an absolute URL into `(https, lowercased host, path)`.
+fn request_url_parts(url: &str) -> Option<(bool, String, String)> {
+    let (scheme, rest) = url.split_once("://")?;
+    let https = scheme.eq_ignore_ascii_case("https");
+    let host = crate::util::host_of(url)?;
+    let tail = match rest.find(['/', '?', '#']) {
+        Some(index) => &rest[index..],
+        None => "/",
+    };
+    let path = if tail.starts_with('/') {
+        tail.split(['?', '#']).next().unwrap_or("/")
+    } else {
+        "/"
+    };
+    Some((https, host, path.to_string()))
+}
+
 /// Parse Netscape text back into records (used by the browser-import path and
 /// by tests). Malformed rows are skipped; `#HttpOnly_` prefixes are honoured.
 pub fn parse_netscape(text: &str) -> Vec<Cookie> {

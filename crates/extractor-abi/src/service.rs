@@ -7,8 +7,13 @@
 //! discovered inside the protocol layer. The behaviour and the JSON are
 //! unchanged.
 
+use std::fs;
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
+
 use serde_json::Value;
 
+use extractor_core::extract::{ExtractRequest, ExtractResult};
 use extractor_core::provider;
 use extractor_core::model::{Challenge, Poll};
 use extractor_core::session::Session;
@@ -19,6 +24,10 @@ use extractor_core::{
 
 use crate::browser;
 use crate::effect::Machine;
+use crate::extract::HostExtractContext;
+
+/// Hard deadline used when a request omits `timeoutMs`.
+const DEFAULT_EXTRACT_TIMEOUT_MS: u64 = 600_000;
 
 /// The platforms this build links, in picker order (`generic` last).
 ///
@@ -324,6 +333,93 @@ impl Service {
     /// Resolve an explicitly chosen extractor id, or refuse with the known list.
     pub fn resolve_extractor(&self, id: &str) -> Result<extractor_core::ExtractorInfo> {
         self.registry.extractor(id).cloned()
+    }
+
+    /// Run one explicitly chosen content extractor with real effects.
+    ///
+    /// The state root supplies credentials (only when the extractor's
+    /// descriptor declares `required`/`enhances`), the deadline covers every
+    /// fetch, download and external tool call, and the output directory is
+    /// created and canonicalized before any extractor sees it.
+    pub fn extract(&self, request: &ExtractRequest) -> Result<ExtractResult> {
+        let id = request.extractor.trim();
+        if id.is_empty() {
+            let url = request.url.as_deref().unwrap_or("");
+            let possible = self.registry.candidates(url);
+            let hint = if possible.is_empty() {
+                "(none — nothing advertises this input)".to_string()
+            } else {
+                possible
+                    .iter()
+                    .map(|entry| entry.extractor.id)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
+            return Err(Error::channel(format!(
+                "extract needs an explicit \"extractor\" id; auto-selection is deliberately not done. Candidates for this input: {hint}"
+            )));
+        }
+        let descriptor = self.registry.extractor(id)?.clone();
+        let extractor = self.registry.content_extractor(id)?;
+
+        let out_dir_raw = request.out_dir.as_deref().unwrap_or("");
+        if out_dir_raw.is_empty() {
+            return Err(Error::channel(
+                "extract needs an 'outDir' path for extracted files",
+            ));
+        }
+        let out_dir = PathBuf::from(out_dir_raw);
+        if !out_dir.is_absolute() {
+            return Err(Error::channel(format!(
+                "outDir must be an absolute path: {out_dir_raw}"
+            )));
+        }
+        fs::create_dir_all(&out_dir)
+            .map_err(|error| Error::io(format!("cannot create {}: {error}", out_dir.display())))?;
+        let canonical_out = fs::canonicalize(&out_dir)
+            .map_err(|error| Error::io(format!("cannot resolve {}: {error}", out_dir.display())))?;
+
+        let ambient = self.ambient();
+        let mut account_id = None;
+        let mut cookie_jar = None;
+        if descriptor.uses_credentials() {
+            let pool = self.pool();
+            if let Ok(account) = pool.active(descriptor.platform, ambient) {
+                account_id = Some(account.id.clone());
+                cookie_jar = Some(account.cookies);
+            }
+        }
+
+        let timeout_ms = request.timeout_ms.unwrap_or(DEFAULT_EXTRACT_TIMEOUT_MS);
+        let deadline = Instant::now()
+            .checked_add(Duration::from_millis(timeout_ms))
+            .ok_or_else(|| Error::channel("timeoutMs is too large"))?;
+        let ctx = HostExtractContext::new(
+            canonical_out.clone(),
+            deadline,
+            cookie_jar,
+            ambient.now_unix(),
+        )?;
+        let input = request.input();
+        let mut result = extractor.extract(&input, &ctx)?;
+
+        for file in &result.files {
+            let path = Path::new(&file.path);
+            if !path.is_absolute()
+                || !path.starts_with(&canonical_out)
+                || path
+                    .components()
+                    .any(|component| matches!(component, Component::ParentDir))
+            {
+                return Err(Error::io(format!(
+                    "extractor '{id}' reported a file outside outDir: {}",
+                    file.path
+                )));
+            }
+        }
+        result.account_id = account_id;
+        result.attempt = Some(0);
+        Ok(result)
     }
 
     /// Pin an account as the platform's credential.

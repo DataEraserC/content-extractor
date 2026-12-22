@@ -57,6 +57,7 @@ pub mod browser;
 pub mod content;
 pub mod cookies;
 pub mod error;
+pub mod extract;
 pub mod http;
 pub mod model;
 pub mod provider;
@@ -73,6 +74,10 @@ use serde_json::Value;
 pub use crate::ambient::Ambient;
 pub use crate::content::{ContentKind, ExtractorInfo};
 pub use crate::error::{Error, Result};
+pub use crate::extract::{
+    ContentExtractor, ExtractContext, ExtractFile, ExtractInput, ExtractRequest, ExtractResult,
+    ExtractSource, FetchResponse, ToolOutput,
+};
 pub use crate::model::{
     AccountStatus, AccountView, Challenge, ChannelInfo, MethodInfo, MethodKind, Poll,
 };

@@ -9,6 +9,7 @@
 // the routes, not the page.
 
 import { assertExtractor, specificity, suggests, usesCredentials } from './contract.js'
+import { call, nativeStatus } from '../native.js'
 import { bilibiliArticle, bilibiliOpus } from './bilibili/article.js'
 import { bilibiliVideo } from './bilibili/video.js'
 import { wmpvpNote, wmpvpVideo } from './wmpvp/post.js'
@@ -135,6 +136,39 @@ export async function extract({ input, outDir, format, accounts = [], materializ
     )
   }
   const extractor = extractorOf(chosen)
+  // Prefer the native implementation when the library is loaded. Native
+  // extractors and JS extractors share this same id/descriptor contract, so a
+  // host asks the ABI first and falls back to the JS body only when this
+  // build has no native implementation for the chosen id yet.
+  if (nativeStatus().available) {
+    const options = { ...(input.params ?? {}) }
+    if (format !== undefined) options.format = format
+    if (binary !== undefined) options.binary = binary
+    try {
+      const native = await call('extract', {
+        extractor: chosen,
+        url: input.url,
+        id: input.id,
+        options,
+        outDir,
+        timeoutMs,
+      })
+      return {
+        ...native,
+        source: { extractor: extractor.id, platform: extractor.platform, ...(native.source ?? {}) },
+        accountId: native.accountId ?? null,
+        attempt: native.attempt ?? 0,
+      }
+    } catch (error) {
+      // Older libraries advertise the same ABI version but predate the
+      // `extract` op; both cases fall through to the JS body.
+      const fallback = error instanceof Error && (
+        /no native content implementation/.test(error.message) ||
+        /unknown op ['"]?extract['"]?/.test(error.message)
+      )
+      if (!fallback) throw error
+    }
+  }
   const deadline = Date.now() + timeoutMs
   // Attach the platform's stored credentials wherever they help — not only
   // where they are mandatory. `enhances` is the common case (a bilibili video

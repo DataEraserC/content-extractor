@@ -22,10 +22,13 @@ use std::sync::Arc;
 
 use serde_json::Value;
 
+pub mod content;
+
 use extractor_core::ambient::Ambient;
-use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::content::ExtractorInfo;
 use extractor_core::cookies;
 use extractor_core::error::Result;
+use extractor_core::extract::ContentExtractor;
 use extractor_core::model::{ChannelInfo, MethodInfo, MethodKind};
 use extractor_core::provider::{require_method, Challenge, CheckOutcome, Provider};
 
@@ -48,70 +51,11 @@ impl Default for Twitter {
 
 impl Provider for Twitter {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![
-            ExtractorInfo::new(
-                "twitter.tweet",
-                "twitter",
-                "Twitter/X 推文",
-                ContentKind::Post,
-                vec!["/status/"],
-                CredentialUse::None,
-            )
-            .with_metadata_keys(vec![
-                "tweet_id",
-                "author_handle",
-                "author_id",
-                "author_avatar",
-                "text",
-                "word_count",
-                "description",
-                "images",
-                "image_count",
-                "thumbnail",
-                "like_count",
-                "reply_count",
-                "retweet_count",
-                "quote_count",
-                "bookmark_count",
-                "view_count",
-                "lang",
-                "possibly_sensitive",
-                "quoted_tweet_id",
-                "poll",
-            ]),
-            ExtractorInfo::new(
-                "twitter.video",
-                "twitter",
-                "Twitter/X 视频",
-                ContentKind::Video,
-                vec!["/status/"],
-                CredentialUse::None,
-            )
-            .with_metadata_keys(vec![
-                "tweet_id",
-                "author_handle",
-                "author_id",
-                "author_avatar",
-                "text",
-                "description",
-                "duration",
-                "width",
-                "height",
-                "video_url",
-                "video_urls",
-                "video_formats",
-                "thumbnail",
-                "like_count",
-                "reply_count",
-                "retweet_count",
-                "quote_count",
-                "bookmark_count",
-                "view_count",
-                "lang",
-                "possibly_sensitive",
-                "quoted_tweet_id",
-            ]),
-        ]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {
