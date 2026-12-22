@@ -176,6 +176,7 @@ dependencies = [
  "platform-generic",
  "platform-iqiyi",
  "platform-tencent",
+ "platform-twitter",
  "platform-wmpvp",
  "platform-xiaohongshu",
  "platform-youku",
@@ -740,6 +741,14 @@ dependencies = [
 
 [[package]]
 name = "platform-tencent"
+version = "0.3.0"
+dependencies = [
+ "extractor-core",
+ "serde_json",
+]
+
+[[package]]
+name = "platform-twitter"
 version = "0.3.0"
 dependencies = [
  "extractor-core",

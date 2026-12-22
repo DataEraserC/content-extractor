@@ -18,6 +18,7 @@ import { cookieHeaderFor, parseNetscape, withCookie } from '../lib/content/cooki
 import { CREDENTIAL_USE, usesCredentials } from '../lib/content/contract.js'
 import { renderMetadata } from '../lib/index.js'
 import { initialStateOf as initialStateOfXhs, noteIdOf as noteIdOfXhs, noteUrlFromRedirect, projectNote as projectNoteXhs } from '../lib/content/xiaohongshu/note.js'
+import { bestVideoFormat, projectTweet, tweetIdOf } from '../lib/content/twitter/tweet.js'
 
 const checks = []
 /** @param {string} name - check label. @param {() => Promise<void>|void} body - assertions. */
@@ -676,6 +677,145 @@ await check('xiaohongshu: short-link landing pages yield a real note URL', () =>
   const login = `https://www.xiaohongshu.com/login?redirectPath=${encodeURIComponent('http://www.xiaohongshu.com/explore?exSource=null')}`
   assert.equal(noteUrlFromRedirect(login), '')
   assert.equal(noteUrlFromRedirect('not a url'), '')
+})
+
+// ── twitter / x: two tied candidates, public JSON projection ────────────────
+
+await check('twitter: x.com and twitter.com status URLs offer tweet and video, tied', () => {
+  for (const url of [
+    'https://x.com/Minazuki_650000/status/2134911558639911021/video/1',
+    'https://twitter.com/user/status/1234567890',
+  ]) {
+    const found = candidates({ url })
+    const twitter = found.filter((entry) => entry.extractor.id.startsWith('twitter.'))
+    assert.deepEqual(twitter.map((entry) => entry.extractor.id), ['twitter.tweet', 'twitter.video'])
+    assert.equal(twitter[0].score, twitter[1].score)
+    assert.equal(twitter[0].extractor.kind, 'post')
+    assert.equal(twitter[1].extractor.kind, 'video')
+    assert.equal(twitter[0].extractor.credentials, 'none')
+    assert.equal(twitter[1].extractor.credentials, 'none')
+    const generic = found.find((entry) => entry.extractor.id === 'generic.ytdlp')
+    assert.ok(twitter[0].score > generic.score)
+  }
+})
+
+await check('twitter: a foreign site /status/ URL and bare numeric ids are not suggested', () => {
+  const ids = candidates({ url: 'https://example.com/status/1234567890' }).map((entry) => entry.extractor.id)
+  assert.ok(!ids.some((id) => id.startsWith('twitter.')))
+  assert.ok(!candidates({ id: '2134911558639911021' }).some((entry) => entry.extractor.id.startsWith('twitter.')))
+  assert.ok(!candidates({ id: '1795093645690603' }).some((entry) => entry.extractor.id.startsWith('twitter.')))
+})
+
+await check('tweetIdOf: x/twitter/mobile/embed mirrors resolve; foreign hosts and bad input do not', () => {
+  assert.equal(tweetIdOf({ url: 'https://x.com/u/status/2134911558639911021/video/1?a=1&s=19' }), '2134911558639911021')
+  assert.equal(tweetIdOf({ url: 'https://mobile.twitter.com/u/status/42' }), '42')
+  assert.equal(tweetIdOf({ url: 'https://fxtwitter.com/u/status/42' }), '42')
+  assert.equal(tweetIdOf({ id: '2134911558639911021' }), '2134911558639911021')
+  assert.equal(tweetIdOf({ id: '42' }), '42')
+  assert.equal(tweetIdOf({ url: 'https://example.com/u/status/42' }), '')
+  assert.equal(tweetIdOf({ url: 'https://x.com/u/status/not-a-number' }), '')
+  assert.equal(tweetIdOf({}), '')
+})
+
+await check('bestVideoFormat: prefers h264 mp4, then highest bitrate; ignores m3u8', () => {
+  const video = {
+    url: 'https://video.twimg.com/x/720.mp4',
+    formats: [
+      { url: 'https://video.twimg.com/pl/x.m3u8', container: 'm3u8' },
+      { url: 'https://video.twimg.com/320.mp4', container: 'mp4', codec: 'h264', bitrate: 632000 },
+      { url: 'https://video.twimg.com/hevc.mp4', container: 'mp4', codec: 'hevc', bitrate: 9000000 },
+      { url: 'https://video.twimg.com/720.mp4', container: 'mp4', codec: 'h264', bitrate: 2176000 },
+    ],
+  }
+  assert.equal(bestVideoFormat(video).url, 'https://video.twimg.com/720.mp4')
+  // Only an m3u8 ladder, no direct MP4 → null so the caller can fall back to yt-dlp.
+  assert.equal(bestVideoFormat({ formats: [{ url: 'https://x.m3u8', container: 'm3u8' }] }), null)
+  // A direct MP4 fallback with no formats list still works.
+  assert.equal(bestVideoFormat({ url: 'https://video.twimg.com/only.mp4', formats: [] }).url,
+    'https://video.twimg.com/only.mp4')
+})
+
+await check('projectTweet: video tweet fills metadata and chooses the best MP4', () => {
+  const status = {
+    id: '2134911558639911021',
+    url: 'https://x.com/Minazuki_650000/status/2134911558639911021',
+    text: '',
+    created_timestamp: 1797837554,
+    likes: 2792, replies: 7, reposts: 53, quotes: 0, bookmarks: 548, views: 47262,
+    possibly_sensitive: false,
+    media: {
+      all: [{
+        id: '2134911533721489408', type: 'video',
+        url: 'https://video.twimg.com/720x1280.mp4',
+        thumbnail_url: 'https://pbs.twimg.com/thumb.jpg',
+        duration: 16.27, width: 720, height: 1280,
+        formats: [
+          { url: 'https://video.twimg.com/pl.m3u8', container: 'm3u8' },
+          { url: 'https://video.twimg.com/320x568.mp4', container: 'mp4', codec: 'h264', bitrate: 632000 },
+          { url: 'https://video.twimg.com/720x1280.mp4', container: 'mp4', codec: 'h264', bitrate: 2176000 },
+        ],
+      }],
+      videos: [],
+      photos: [],
+    },
+  }
+  const author = { id: '1491332202876981249', name: '月なき水', screen_name: 'Minazuki_650000', avatar_url: 'https://pbs.twimg.com/a.jpg' }
+  const { metadata, photos, videos } = projectTweet(status, author, '', '2134911558639911021')
+  assert.equal(metadata.id, '2134911558639911021')
+  assert.equal(metadata.tweet_id, '2134911558639911021')
+  assert.equal(metadata.author, '月なき水')
+  assert.equal(metadata.author_handle, 'Minazuki_650000')
+  assert.equal(metadata.url, 'https://x.com/Minazuki_650000/status/2134911558639911021')
+  assert.equal(metadata.created_at, 1797837554)
+  assert.equal(metadata.like_count, 2792)
+  assert.equal(metadata.retweet_count, 53)
+  assert.equal(metadata.bookmark_count, 548)
+  assert.equal(metadata.video_url, 'https://video.twimg.com/720x1280.mp4')
+  assert.equal(metadata.duration, 16.27)
+  assert.equal(metadata.width, 720)
+  assert.equal(metadata.thumbnail, 'https://pbs.twimg.com/thumb.jpg')
+  assert.equal(photos.length, 0)
+  assert.equal(videos.length, 1)
+  assert.equal(metadata.text, undefined)
+})
+
+await check('projectTweet: photo/text tweet keeps text, images, author and no video keys', () => {
+  const status = {
+    id: '42',
+    text: '第一行\n第二行 https://example.com',
+    created_timestamp: 1700000000,
+    likes: 3, replies: 1, reposts: 2,
+    author: { id: 7, name: 'Name', screen_name: 'handle' },
+    media: {
+      photos: [
+        { id: 'p1', type: 'photo', url: 'https://pbs.twimg.com/p1.jpg?name=orig', width: 100, height: 200, altText: '图' },
+        { id: 'p2', type: 'photo', url: 'https://pbs.twimg.com/p2.jpg?name=orig', width: 300, height: 400 },
+      ],
+      videos: [],
+      all: [],
+    },
+  }
+  const { metadata, photos, videos } = projectTweet(status, {}, 'https://twitter.com/handle/status/42', '42')
+  assert.equal(metadata.title, '第一行')
+  assert.equal(metadata.description, '第一行\n第二行 https://example.com')
+  assert.equal(metadata.text, status.text)
+  assert.equal(metadata.word_count, status.text.length)
+  assert.equal(metadata.author, 'Name')
+  assert.equal(metadata.author_id, '7')
+  assert.equal(metadata.images.length, 2)
+  assert.equal(metadata.image_count, 2)
+  assert.equal(metadata.thumbnail, 'https://pbs.twimg.com/p1.jpg?name=orig')
+  assert.equal(photos[0].alt, '图')
+  assert.equal(metadata.video_url, undefined)
+  assert.equal(videos.length, 0)
+  assert.equal(metadata.url, 'https://x.com/handle/status/42')
+})
+
+await check('twitter: both ids resolve, a typo lists the known ids', () => {
+  assert.equal(extractorOf('twitter.tweet').kind, 'post')
+  assert.equal(extractorOf('twitter.video').kind, 'video')
+  assert.throws(() => extractorOf('twitter.typo'), /twitter\.tweet/)
+  assert.throws(() => extractorOf('twitter.typo'), /twitter\.video/)
 })
 
 console.log(checks.join('\n'))

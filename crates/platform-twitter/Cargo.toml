@@ -1,0 +1,11 @@
+[package]
+name = "platform-twitter"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Twitter / X (x.com, twitter.com): login methods and tweet/video content descriptors"
+
+[dependencies]
+extractor-core = { workspace = true }
+serde_json = { workspace = true }

@@ -54,6 +54,7 @@ crates/
   platform-wmpvp/        完美世界电竞 (news.wmpvp.com): video / image-text post
   platform-astralparty/  吉星派对: public match-replay files
   platform-xiaohongshu/  小红书: login methods + note/video descriptors
+  platform-twitter/      Twitter/X: login methods + tweet/video descriptors
   platform-generic/      any host: cookie import + file / yt-dlp catch-alls
   extractor-abi/           effects + composition root; the C ABI (libextractor.so)
   extractor-cli/           the `cx` binary
@@ -98,6 +99,7 @@ kernel, the tools or the UI. An article adds `text`, `images`, `word_count`,
 | `bilibili.opus` | post | `/opus/…`; same renderer, distinct id and metadata |
 | `bilibili.audio` / `.live` | audio / live | advertised descriptors |
 | `wmpvp.video` / `wmpvp.note` | video / post | one public JSON API; CDN needs a `Referer` |
+| `twitter.tweet` / `twitter.video` | post / video | `/status/<id>` is ambiguous, both tie; FxTwitter public JSON + direct `video.twimg.com` MP4 |
 | `astralparty.replay` | replay | public protobuf match file; **the file is the deliverable** |
 | `generic.file` | file | direct links, content-type decides the extension |
 | `generic.ytdlp` | video | yt-dlp's 1800-site catalogue as the long tail |
@@ -144,8 +146,9 @@ that to `false` and silently dropped the credential the user had set up.
 
 So `bilibili.article`, `bilibili.opus`, `wmpvp.video`, `wmpvp.note`,
 `generic.file` and `generic.ytdlp` are all `enhances` and all receive the jar.
-Only `astralparty.replay` is `none` — a public CDN that ignores cookies, where
-sending them would just leak them to a third party.
+Only `astralparty.replay` and the Twitter/X extractors are `none` — public CDNs
+and a third-party public API that ignore cookies, where sending a jar would just
+leak it to a third party.
 
 Credentials are scoped to the **host**, which is a separate question from which
 extractor runs: an article and a video on bilibili share one jar. Extractors that

@@ -11,6 +11,7 @@ members = [
     "crates/platform-wmpvp",
     "crates/platform-astralparty",
     "crates/platform-xiaohongshu",
+    "crates/platform-twitter",
     "crates/extractor-abi",
     "crates/extractor-cli",
 ]

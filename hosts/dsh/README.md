@@ -84,6 +84,8 @@ Registered extractors (one directory per platform under `lib/content/`):
 | `wmpvp.note` | same URL shape (image/text post) | `post` |
 | `xiaohongshu.note` | `xiaohongshu.com/explore/<24-hex-id>` or `/discovery/item/<id>` (image/text note) | `post` |
 | `xiaohongshu.video` | same URL shape (video note) | `video` |
+| `twitter.tweet` | `x.com` / `twitter.com` `/<user>/status/<id>` (text/photos) | `post` |
+| `twitter.video` | same URL shape (video/GIF tweet) | `video` |
 | `astralparty.replay` | a 16-digit replay id, or a `sereplaycn/sereplayjp.feimogames.com/prod/<id>` URL | `replay` |
 | `generic.file` | direct file links (by extension or `params.kind='file'`) | `file` |
 | `generic.ytdlp` | any other http(s) page (yt-dlp's 1800-site catalogue) | `video` |
@@ -114,6 +116,20 @@ note URL first — the real URL is recovered from the `/404` interstitial's
 collect / share counts. `credentials: enhances` — the stored jar is attached
 and rotated. `xiaohongshu.note` writes a `.md` plus downloaded images
 (`params: {"images": false}` skips them).
+
+### Twitter / X (x.com, twitter.com)
+
+Tweet status URLs cannot say whether the tweet is text/photos or a video, so
+`twitter.tweet` and `twitter.video` tie on specificity and the caller picks.
+Both read public tweet JSON from FxEmbed's FxTwitter API
+(`api.fxtwitter.com/2/status/<id>`) and download images/videos directly from
+`pbs.twimg.com` / `video.twimg.com`; no X cookies are sent to that third-party
+API, so both declare `credentials: 'none'`. `twitter.tweet` writes a `.md` plus
+downloaded images (`params: {"images": false}` skips them). `twitter.video`
+downloads the best H.264 MP4 variant (falling back to yt-dlp when the tweet only
+offers HLS), and includes the tweet text in metadata / a `.md` artifact when
+non-empty. Login on channel `twitter` supports `manual` cookie import and
+`browser`; QR/SMS/password are reserved.
 
 Adding a platform (e.g. a Xiaohongshu note getter) is **one directory under
 `lib/content/<platform>/` plus one import and one array entry** in
@@ -187,8 +203,8 @@ Every extractor declares `credentials: 'required' | 'enhances' | 'none'`:
   **Stored cookies are still attached.** This is most extractors: a bilibili
   video is 360p anonymously and 1080p+ with `SESSDATA`, an article may be
   fans-only, a direct file link may sit behind auth.
-- **none** — a public resource that ignores credentials (`astralparty.replay`).
-  Sending cookies there would only leak them.
+- **none** — a public resource that ignores credentials (`astralparty.replay`,
+  `twitter.tweet`, `twitter.video`). Sending cookies there would only leak them.
 
 A boolean "needs login" used to conflate the first two, so only video benefited
 from the account pool. `lib/content/cookies.js` now converts the materialized

@@ -36,6 +36,7 @@ fn platforms() -> Vec<std::sync::Arc<dyn extractor_core::Provider>> {
         platform_wmpvp::WmPvp::new(),
         platform_astralparty::AstralParty::new(),
         platform_xiaohongshu::Xiaohongshu::new(),
+        platform_twitter::Twitter::new(),
         platform_generic::Generic::new(),
     ]
 }
