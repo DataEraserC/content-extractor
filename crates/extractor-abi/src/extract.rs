@@ -12,6 +12,29 @@
 //! the matching URL; they are never placed in results, logs or errors.
 
 use std::fs::{self, OpenOptions};
+use std::net::{SocketAddr, ToSocketAddrs};
+
+/// Resolve names with IPv4 addresses first. Some CDNs publish AAAA records
+/// that black-hole connections on this host; trying those before the working
+/// A record burns the whole request deadline. IPv6 remains as a fallback.
+#[derive(Debug)]
+struct Ipv4FirstResolver;
+
+impl reqwest::dns::Resolve for Ipv4FirstResolver {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        let host = name.as_str().to_string();
+        Box::pin(async move {
+            let addresses = (host.as_str(), 0u16)
+                .to_socket_addrs()
+                .map_err(|error| -> Box<dyn std::error::Error + Send + Sync> { Box::new(error) })?;
+            let mut addresses: Vec<SocketAddr> = addresses.collect();
+            addresses.sort_by_key(|address| if address.is_ipv4() { 0 } else { 1 });
+            let addresses: reqwest::dns::Addrs = Box::new(addresses.into_iter());
+            Ok(addresses)
+        })
+    }
+}
+
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::io::{Read, Write};
@@ -42,6 +65,7 @@ impl HostExtractContext {
         now_unix: i64,
     ) -> Result<Self> {
         let client = reqwest::blocking::Client::builder()
+            .dns_resolver(std::sync::Arc::new(Ipv4FirstResolver))
             .build()
             .map_err(|error| Error::http(format!("cannot build HTTP client: {error}")))?;
         let out_dir = fs::canonicalize(&out_dir)
@@ -259,6 +283,7 @@ impl ExtractContext for HostExtractContext {
 
     fn resolve_redirect(&self, url: &str) -> Result<String> {
         let client = reqwest::blocking::Client::builder()
+            .dns_resolver(std::sync::Arc::new(Ipv4FirstResolver))
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| Error::http(format!("cannot build HTTP client: {error}")))?;
