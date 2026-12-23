@@ -693,6 +693,28 @@ fn file_size(file: &Value) -> Option<u64> {
         .map(|metadata| metadata.len())
 }
 
+fn metadata_tags(metadata: Option<&serde_json::Map<String, Value>>) -> Vec<String> {
+    let Some(value) = metadata.and_then(|metadata| metadata.get("tags")) else {
+        return Vec::new();
+    };
+    match value {
+        Value::Array(items) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect(),
+        Value::String(text) => text
+            .split([',', '，'])
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+            .map(str::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
 fn format_extract_result(result: &Value) -> String {
     let kind = result
         .get("kind")
@@ -722,6 +744,10 @@ fn format_extract_result(result: &Value) -> String {
         .filter(|value| !value.is_empty())
     {
         lines.push(format!("作者：{author}"));
+    }
+    let tags = metadata_tags(metadata);
+    if !tags.is_empty() {
+        lines.push(format!("标签：{}", tags.join("、")));
     }
     if let Some(files) = result.get("files").and_then(Value::as_array) {
         lines.push("文件：".into());
@@ -775,6 +801,10 @@ fn extract_result_card(result: &Value) -> Value {
     }
     if let Some(author) = author {
         fields.push(json!({"label": "作者", "value": author}));
+    }
+    let tags = metadata_tags(metadata);
+    if !tags.is_empty() {
+        fields.push(json!({"label": "标签", "value": tags.join("、")}));
     }
     fields.push(json!({"label": "类型", "value": describe_kind(kind)}));
     fields.push(json!({"label": "提取器", "value": extractor}));
