@@ -289,11 +289,14 @@ same `extractor-abi::Service` as `cx` and the DSH host.
   timeout 300s). The CCB plugin does not accept a caller-chosen `outDir`: every
   extraction writes under the plugin's managed `--out-root` and returned paths
   are verified to stay inside that root. The tool result is the `ExtractResult`
-  JSON plus `ccb_send_content`, a readable canonical CCB content (`text` +
-  `file` segments) that can be passed straight to `ccb:send`.
+  JSON plus `ccb_send_content`, readable canonical CCB content (card summary +
+  `file` segments; falls back to text for very large file lists) that can be
+  passed straight to `ccb:send`.
 - human command: `/content help | extractors | candidates <url> | extract <extractor> <url-or-id>`.
-  Successful extraction replies with readable summary text plus canonical file
-  segments, so adapters deliver the extracted files as attachments directly.
+  Help, extractor list, candidate list, and successful extraction return a
+  structured CCB `card` segment (plus canonical file segments for extraction),
+  so adapters render image or text according to the target room's card setting
+  while extracted files are delivered as attachments directly.
 - configured in `~/nix-config` CCB module (`content-extractor.packages.${system}.ccb-plugin`)
   and launched by CCB gateway via `[[plugins]] plugin_id = "content.extractor"`.
 
