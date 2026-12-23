@@ -6,7 +6,7 @@
 //! same platform registry, accounts and effects as `cx` and the DSH host.
 
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use extractor::Service;
@@ -36,6 +36,12 @@ impl Config {
         let out_root = out_root
             .or_else(|| std::env::var_os("CCB_CONTENT_EXTRACTOR_OUT").map(PathBuf::from))
             .unwrap_or_else(default_out_root);
+        if !out_root.is_absolute() {
+            return Err(format!(
+                "--out-root must be an absolute path: {}",
+                out_root.display()
+            ));
+        }
         Ok(Self { out_root })
     }
 
@@ -115,7 +121,6 @@ fn manifest() -> Value {
                         "id": {"type": "string", "description": "Bare resource id when the extractor supports one"},
                         "params": {"type": "object", "description": "Extractor-specific options, e.g. {\"images\":false}"},
                         "options": {"type": "object", "description": "Alias of params"},
-                        "out_dir": {"type": "string", "description": "Optional absolute output directory; defaults to a new subdirectory under the configured output root"},
                         "timeout_ms": {"type": "integer", "minimum": 1000, "description": "Hard deadline in milliseconds (default 300000)"}
                     },
                     "required": ["extractor"],
@@ -229,7 +234,14 @@ fn handle_tool(service: &Service, config: &Config, action: &Value) -> Result<Val
     match tool {
         "content:extractors" => list_extractors(service),
         "content:candidates" => candidates(service, &args),
-        "content:extract" => extract(service, config, &args),
+        "content:extract" => {
+            let mut value = extract(service, config, &args)?;
+            let send_content = build_ccb_content(&value);
+            if let Some(object) = value.as_object_mut() {
+                object.insert("ccb_send_content".into(), send_content);
+            }
+            Ok(value)
+        }
         other => Err(format!("unknown tool {other}")),
     }
 }
@@ -284,6 +296,9 @@ fn extract(service: &Service, config: &Config, args: &Value) -> Result<Value, St
             ));
         }
     }
+    if args.get("out_dir").is_some() {
+        return Err("out_dir is managed by the CCB plugin and cannot be overridden".into());
+    }
     let options = args
         .get("options")
         .or_else(|| args.get("params"))
@@ -292,16 +307,6 @@ fn extract(service: &Service, config: &Config, args: &Value) -> Result<Value, St
     if !options.is_object() && !options.is_null() {
         return Err("options/params must be a JSON object".into());
     }
-    let out_dir = match args.get("out_dir").and_then(Value::as_str).map(str::trim) {
-        Some(value) if !value.is_empty() => {
-            let path = PathBuf::from(value);
-            if !path.is_absolute() {
-                return Err(format!("out_dir must be an absolute path: {value}"));
-            }
-            path
-        }
-        _ => config.next_out_dir(),
-    };
     let timeout_ms = match args.get("timeout_ms") {
         Some(value) => Some(
             value
@@ -310,6 +315,19 @@ fn extract(service: &Service, config: &Config, args: &Value) -> Result<Value, St
         ),
         None => Some(DEFAULT_TIMEOUT_MS),
     };
+    std::fs::create_dir_all(&config.out_root).map_err(|error| {
+        format!(
+            "cannot create output root {}: {error}",
+            config.out_root.display()
+        )
+    })?;
+    let canonical_root = std::fs::canonicalize(&config.out_root).map_err(|error| {
+        format!(
+            "cannot resolve output root {}: {error}",
+            config.out_root.display()
+        )
+    })?;
+    let out_dir = config.next_out_dir();
     let request = ExtractRequest {
         extractor,
         url,
@@ -319,7 +337,40 @@ fn extract(service: &Service, config: &Config, args: &Value) -> Result<Value, St
         timeout_ms,
     };
     let result = service.extract(&request).map_err(|error| error.to_string())?;
-    serde_json::to_value(result).map_err(|error| format!("encode extract result: {error}"))
+    let value = serde_json::to_value(result).map_err(|error| format!("encode extract result: {error}"))?;
+    validate_result_files(&value, &canonical_root)?;
+    Ok(value)
+}
+
+/// The CCB plugin never accepts a caller-chosen output location. Verify every
+/// extracted file resolves inside the configured managed root before exposing
+/// any path back to the Agent or command reply.
+fn validate_result_files(result: &Value, canonical_root: &Path) -> Result<(), String> {
+    let files = result
+        .get("files")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for file in files {
+        let raw = file
+            .get("path")
+            .and_then(Value::as_str)
+            .filter(|path| !path.is_empty())
+            .ok_or("extract result contains a file without a path")?;
+        let path = Path::new(raw);
+        if !path.is_absolute() {
+            return Err(format!("extract result path is not absolute: {raw}"));
+        }
+        let canonical = std::fs::canonicalize(path)
+            .map_err(|error| format!("extracted file {raw} is not accessible: {error}"))?;
+        if !canonical.starts_with(canonical_root) {
+            return Err(format!(
+                "extracted file {} escapes managed output root",
+                path.display()
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn handle_command(service: &Service, config: &Config, invocation: &Value) -> Value {
@@ -339,28 +390,32 @@ fn handle_command(service: &Service, config: &Config, invocation: &Value) -> Val
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    let text = command_text(service, config, raw_args);
+    let content = command_content(service, config, raw_args);
     json!({
         "status": "handled",
         "action": {
             "kind": "reply",
             "speaker": "content",
-            "content": { "text": text }
+            "content": content
         }
     })
 }
 
-fn command_text(service: &Service, config: &Config, raw_args: &str) -> String {
+fn plain_content(text: String) -> Value {
+    json!({ "text": text })
+}
+
+fn command_content(service: &Service, config: &Config, raw_args: &str) -> Value {
     let tokens: Vec<String> = raw_args
         .split_whitespace()
         .map(|token| token.trim_matches('"').trim_matches('\'').to_string())
         .collect();
     let Some(subcommand) = tokens.first().map(String::as_str) else {
-        return help_text();
+        return plain_content(help_text());
     };
     match subcommand {
-        "help" | "-h" | "--help" => help_text(),
-        "extractors" => match list_extractors(service) {
+        "help" | "-h" | "--help" => plain_content(help_text()),
+        "extractors" => plain_content(match list_extractors(service) {
             Ok(value) => {
                 let rows = value
                     .get("extractors")
@@ -368,30 +423,29 @@ fn command_text(service: &Service, config: &Config, raw_args: &str) -> String {
                     .cloned()
                     .unwrap_or_default();
                 if rows.is_empty() {
-                    return "没有注册任何提取器。".into();
+                    "没有注册任何提取器。".into()
+                } else {
+                    let lines: Vec<String> = rows
+                        .iter()
+                        .map(|row| {
+                            format!(
+                                "- {}（{}）— 类型: {}，平台: {}，登录: {}",
+                                row.get("id").and_then(Value::as_str).unwrap_or("?"),
+                                row.get("label").and_then(Value::as_str).unwrap_or("?"),
+                                describe_kind(row.get("kind").and_then(Value::as_str).unwrap_or("?")),
+                                row.get("platform").and_then(Value::as_str).unwrap_or("?"),
+                                describe_credentials(row.get("credentials").and_then(Value::as_str).unwrap_or("?")),
+                            )
+                        })
+                        .collect();
+                    format!("已注册 {} 个提取器：\n{}", rows.len(), lines.join("\n"))
                 }
-                let lines: Vec<String> = rows
-                    .iter()
-                    .map(|row| {
-                        format!(
-                            "- {}（{}）— kind: {}, platform: {}, credentials: {}",
-                            row.get("id").and_then(Value::as_str).unwrap_or("?"),
-                            row.get("label").and_then(Value::as_str).unwrap_or("?"),
-                            row.get("kind").and_then(Value::as_str).unwrap_or("?"),
-                            row.get("platform").and_then(Value::as_str).unwrap_or("?"),
-                            row.get("credentials").and_then(Value::as_str).unwrap_or("?"),
-                        )
-                    })
-                    .collect();
-                format!("已注册 {} 个提取器：\n{}", rows.len(), lines.join("\n"))
             }
             Err(error) => format!("错误：{error}"),
-        },
-        "candidates" => {
-            let Some(url) = tokens.get(1) else {
-                return "用法：/content candidates <url>".into();
-            };
-            match candidates(service, &json!({ "url": url })) {
+        }),
+        "candidates" => plain_content(match tokens.get(1) {
+            None => "用法：/content candidates <url>".into(),
+            Some(url) => match candidates(service, &json!({ "url": url })) {
                 Ok(value) => {
                     let found = value
                         .get("candidates")
@@ -399,33 +453,38 @@ fn command_text(service: &Service, config: &Config, raw_args: &str) -> String {
                         .cloned()
                         .unwrap_or_default();
                     if found.is_empty() {
-                        return "没有提取器匹配这个输入；不会自动猜测提取器。".into();
+                        "没有提取器匹配这个输入；不会自动猜测提取器。".into()
+                    } else {
+                        let lines: Vec<String> = found
+                            .iter()
+                            .map(|entry| {
+                                let extractor = entry.get("extractor").cloned().unwrap_or(Value::Null);
+                                format!(
+                                    "- {}：{}（{}）",
+                                    extractor.get("id").and_then(Value::as_str).unwrap_or("?"),
+                                    extractor.get("label").and_then(Value::as_str).unwrap_or("?"),
+                                    describe_kind(extractor.get("kind").and_then(Value::as_str).unwrap_or("?")),
+                                )
+                            })
+                            .collect();
+                        format!(
+                            "{} 个候选（最具体的在前）；选一个后执行 `/content extract <extractor> <url-or-id>`：\n{}",
+                            found.len(),
+                            lines.join("\n")
+                        )
                     }
-                    let lines: Vec<String> = found
-                        .iter()
-                        .map(|entry| {
-                            let extractor = entry.get("extractor").cloned().unwrap_or(Value::Null);
-                            format!(
-                                "- {}：{}（score {}，{}）",
-                                extractor.get("id").and_then(Value::as_str).unwrap_or("?"),
-                                extractor.get("label").and_then(Value::as_str).unwrap_or("?"),
-                                entry.get("score").and_then(Value::as_u64).unwrap_or(0),
-                                entry.get("reason").and_then(Value::as_str).unwrap_or("")
-                            )
-                        })
-                        .collect();
-                    format!(
-                        "{} 个候选（最具体的在前）；选一个后执行 `/content extract <extractor> <url-or-id>`：\n{}",
-                        found.len(),
-                        lines.join("\n")
-                    )
                 }
                 Err(error) => format!("错误：{error}"),
-            }
-        }
+            },
+        }),
         "extract" => {
             if tokens.len() < 3 {
-                return "用法：/content extract <extractor> <url-or-id> [out_dir]".into();
+                return plain_content("用法：/content extract <extractor> <url-or-id>".into());
+            }
+            if tokens.len() > 3 {
+                return plain_content(
+                    "错误：不接受额外输出路径参数；提取文件由 CCB 受管目录管理。".into(),
+                );
             }
             let extractor = &tokens[1];
             let input = &tokens[2];
@@ -435,15 +494,50 @@ fn command_text(service: &Service, config: &Config, raw_args: &str) -> String {
             } else {
                 args["id"] = json!(input);
             }
-            if let Some(out_dir) = tokens.get(3) {
-                args["out_dir"] = json!(out_dir);
-            }
             match extract(service, config, &args) {
-                Ok(result) => format_extract_result(&result),
-                Err(error) => format!("错误：{error}"),
+                Ok(result) => build_ccb_content(&result),
+                Err(error) => plain_content(format!("错误：{error}")),
             }
         }
-        other => format!("未知子命令 `{other}`。\n\n{}", help_text()),
+        other => plain_content(format!("未知子命令 `{other}`。\n\n{}", help_text())),
+    }
+}
+
+fn describe_kind(kind: &str) -> &str {
+    match kind {
+        "video" => "视频",
+        "audio" => "音频",
+        "article" => "文章",
+        "post" => "图文动态",
+        "live" => "直播",
+        "file" => "文件",
+        other => other,
+    }
+}
+
+fn describe_credentials(value: &str) -> &str {
+    match value {
+        "required" => "需要登录",
+        "enhances" => "可选登录提升质量",
+        "none" => "无需登录",
+        other => other,
+    }
+}
+
+fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit + 1 < UNITS.len() {
+        value /= 1024.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else if value >= 10.0 {
+        format!("{value:.0} {}", UNITS[unit])
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
     }
 }
 
@@ -452,11 +546,34 @@ fn help_text() -> String {
      用法：\n\
      - /content extractors — 列出已注册提取器\n\
      - /content candidates <url> — 查看哪些提取器可处理该 URL（不会自动选择）\n\
-     - /content extract <extractor> <url-or-id> [out_dir] — 显式选择提取器并提取\n\
+     - /content extract <extractor> <url-or-id> — 显式选择提取器并提取，结果以文本+附件回复\n\
      - /content help — 显示本帮助\n\
      示例：/content candidates https://www.bilibili.com/video/BV...\n\
-     输出目录：默认在 CCB 状态目录的 content-extractor 下创建新子目录；也可传绝对路径 out_dir。"
+     输出文件统一存放在 CCB 受管目录，不支持指定任意输出路径；提取完成后直接作为附件发出。"
         .to_string()
+}
+
+fn describe_role(role: &str) -> &str {
+    match role {
+        "video" => "视频",
+        "audio" => "音频",
+        "image" => "图片",
+        "thumbnail" | "cover" => "封面",
+        "file" => "文件",
+        "metadata" => "元数据",
+        other => other,
+    }
+}
+
+fn file_size(file: &Value) -> Option<u64> {
+    if let Some(bytes) = file.get("bytes").and_then(Value::as_u64) {
+        return Some(bytes);
+    }
+    file.get("path")
+        .and_then(Value::as_str)
+        .and_then(|path| std::fs::metadata(path).ok())
+        .filter(|metadata| metadata.is_file())
+        .map(|metadata| metadata.len())
 }
 
 fn format_extract_result(result: &Value) -> String {
@@ -469,33 +586,75 @@ fn format_extract_result(result: &Value) -> String {
         .get("extractor")
         .and_then(Value::as_str)
         .unwrap_or("unknown");
-    let mut lines = vec![
-        "内容提取完成".to_string(),
-        format!("类型：{kind}"),
-        format!("提取器：{extractor}"),
-    ];
+    let metadata = result.get("metadata").and_then(Value::as_object);
+    let title = metadata
+        .and_then(|metadata| metadata.get("title"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty());
+    let mut lines = vec![match title {
+        Some(title) => format!("已提取内容：{title}"),
+        None => "已提取内容".to_string(),
+    }];
+    lines.push(format!("类型：{}", describe_kind(kind)));
+    lines.push(format!("提取器：{extractor}"));
+    if let Some(author) = metadata
+        .and_then(|metadata| metadata.get("author"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+    {
+        lines.push(format!("作者：{author}"));
+    }
     if let Some(files) = result.get("files").and_then(Value::as_array) {
         lines.push("文件：".into());
         if files.is_empty() {
             lines.push("- （无文件输出，仅元数据）".into());
         }
         for file in files {
-            let role = file.get("role").and_then(Value::as_str).unwrap_or("?");
-            let path = file.get("path").and_then(Value::as_str).unwrap_or("?");
-            let bytes = file
-                .get("bytes")
-                .and_then(Value::as_u64)
-                .map(|bytes| format!("（{bytes} 字节）"))
+            let role = file.get("role").and_then(Value::as_str).unwrap_or("file");
+            let name = file
+                .get("path")
+                .and_then(Value::as_str)
+                .and_then(|path| Path::new(path).file_name())
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "未命名文件".to_string());
+            let size = file_size(file)
+                .map(|bytes| format!("（{}）", human_size(bytes)))
                 .unwrap_or_default();
-            lines.push(format!("- {role}: {path}{bytes}"));
-        }
-    }
-    if let Some(metadata) = result.get("metadata").and_then(Value::as_object) {
-        if let Some(title) = metadata.get("title").and_then(Value::as_str) {
-            lines.push(format!("标题：{title}"));
+            lines.push(format!("- {}：{name}{size}", describe_role(role)));
         }
     }
     lines.join("\n")
+}
+
+/// Canonical CCB content for both the human command Reply and the Agent tool's
+/// `ccb_send_content`: readable summary text followed by local file segments.
+fn build_ccb_content(result: &Value) -> Value {
+    let summary = format_extract_result(result);
+    let mut segments = vec![json!({ "type": "text", "text": summary })];
+    if let Some(files) = result.get("files").and_then(Value::as_array) {
+        for file in files {
+            let Some(path) = file.get("path").and_then(Value::as_str) else {
+                continue;
+            };
+            let name = Path::new(path)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .filter(|name| !name.is_empty())
+                .unwrap_or_else(|| "file".to_string());
+            let mut segment = json!({
+                "type": "file",
+                "path": path,
+                "name": name,
+            });
+            if let Some(size) = file_size(file) {
+                segment["size"] = json!(size);
+            }
+            segments.push(segment);
+        }
+    }
+    json!({ "text": summary, "segments": segments })
 }
 
 #[cfg(test)]
@@ -527,15 +686,83 @@ mod tests {
     }
 
     #[test]
-    fn output_path_must_be_absolute() {
+    fn extract_rejects_caller_supplied_out_dir() {
         let config = Config { out_root: std::path::Path::new("/tmp").to_path_buf() };
         let service = Service::discover();
         let error = extract(
             &service,
             &config,
-            &json!({"extractor": "generic.file", "id": "x", "out_dir": "relative/path"}),
+            &json!({ "extractor": "generic.file", "id": "x", "out_dir": "/tmp/elsewhere" }),
         )
-        .expect_err("relative out_dir must fail");
-        assert!(error.contains("absolute"));
+        .expect_err("caller out_dir must fail");
+        assert!(error.contains("managed by the CCB plugin"));
+    }
+
+    #[test]
+    fn manifest_extract_schema_does_not_expose_out_dir() {
+        let manifest = manifest();
+        let tools = manifest["tools"].as_array().unwrap();
+        let extract = tools
+            .iter()
+            .find(|tool| tool["name"] == "content:extract")
+            .unwrap();
+        let properties = extract["input_schema"]["properties"].as_object().unwrap();
+        assert!(!properties.contains_key("out_dir"));
+        assert!(properties.contains_key("extractor"));
+        assert!(properties.contains_key("timeout_ms"));
+    }
+
+    #[test]
+    fn readable_content_includes_summary_and_file_segments() {
+        let result = json!({
+            "kind": "video",
+            "source": { "extractor": "bilibili.video" },
+            "files": [
+                { "path": "/home/nixos/.local/state/ccb/content-extractor/1/demo.mp4", "role": "video", "bytes": 2048 },
+                { "path": "/home/nixos/.local/state/ccb/content-extractor/1/cover.jpg", "role": "thumbnail", "bytes": 120 }
+            ],
+            "metadata": { "title": "演示视频", "author": "测试作者" }
+        });
+        let content = build_ccb_content(&result);
+        let text = content["text"].as_str().unwrap();
+        assert!(text.contains("已提取内容：演示视频"));
+        assert!(text.contains("类型：视频"));
+        assert!(text.contains("作者：测试作者"));
+        assert!(text.contains("- 视频：demo.mp4（2.0 KB）"));
+        assert!(text.contains("- 封面：cover.jpg（120 B）"));
+        assert!(!text.contains("/home/nixos/.local/state/ccb/content-extractor"));
+        let segments = content["segments"].as_array().unwrap();
+        assert_eq!(segments.len(), 3);
+        assert_eq!(segments[0]["type"], "text");
+        assert_eq!(segments[1]["type"], "file");
+        assert_eq!(segments[1]["name"], "demo.mp4");
+        assert_eq!(segments[1]["path"], "/home/nixos/.local/state/ccb/content-extractor/1/demo.mp4");
+        assert_eq!(segments[1]["size"], 2048);
+        assert_eq!(segments[2]["name"], "cover.jpg");
+    }
+
+    #[test]
+    fn extracted_files_must_stay_inside_managed_root() {
+        let root = std::env::temp_dir().join(format!("ccb-content-root-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let inside = root.join("inside.txt");
+        std::fs::write(&inside, b"ok").unwrap();
+        let canonical_root = std::fs::canonicalize(&root).unwrap();
+        validate_result_files(
+            &json!({ "files": [{ "path": inside.to_string_lossy() }] }),
+            &canonical_root,
+        )
+        .unwrap();
+        let outside = std::env::temp_dir().join(format!("ccb-content-outside-{}.txt", std::process::id()));
+        std::fs::write(&outside, b"no").unwrap();
+        let error = validate_result_files(
+            &json!({ "files": [{ "path": outside.to_string_lossy() }] }),
+            &canonical_root,
+        )
+        .expect_err("outside file must be rejected");
+        assert!(error.contains("escapes managed output root"));
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_file(&outside);
     }
 }

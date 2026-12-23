@@ -286,10 +286,19 @@ same `extractor-abi::Service` as `cx` and the DSH host.
 - flake output: `nix build .#ccb-plugin` (wraps PATH with `yt-dlp` and `ffmpeg`)
 - Curated tools: `content:extractors`, `content:candidates` (permission char `r`),
   `content:extract` (permission char `s`, explicit `extractor` required, default
-  timeout 300s, outputs under `--out-root` unless an absolute `out_dir` is passed)
-- human command: `/content help | extractors | candidates <url> | extract <extractor> <url-or-id> [out_dir]`
+  timeout 300s). The CCB plugin does not accept a caller-chosen `outDir`: every
+  extraction writes under the plugin's managed `--out-root` and returned paths
+  are verified to stay inside that root. The tool result is the `ExtractResult`
+  JSON plus `ccb_send_content`, a readable canonical CCB content (`text` +
+  `file` segments) that can be passed straight to `ccb:send`.
+- human command: `/content help | extractors | candidates <url> | extract <extractor> <url-or-id>`.
+  Successful extraction replies with readable summary text plus canonical file
+  segments, so adapters deliver the extracted files as attachments directly.
 - configured in `~/nix-config` CCB module (`content-extractor.packages.${system}.ccb-plugin`)
-  and launched by CCB gateway via `[[plugins]] plugin_id = "content.extractor"`
+  and launched by CCB gateway via `[[plugins]] plugin_id = "content.extractor"`.
+
+Original hosts (`cx`, DSH, C ABI) are unchanged; the output-root restriction and
+auto-delivery behavior live only in this CCB plugin crate.
 
 The plugin writes protocol JSON only to stdout; diagnostics go to stderr.
 
