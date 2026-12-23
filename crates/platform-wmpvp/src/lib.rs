@@ -36,10 +36,13 @@
 
 use std::sync::Arc;
 
+pub mod content;
+
 use serde_json::Value;
 
 use extractor_core::ambient::Ambient;
-use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::extract::ContentExtractor;
+use extractor_core::content::ExtractorInfo;
 use extractor_core::cookies;
 use extractor_core::error::Result;
 use extractor_core::model::{ChannelInfo, MethodInfo, MethodKind};
@@ -74,31 +77,11 @@ impl Default for WmPvp {
 
 impl Provider for WmPvp {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![
-            ExtractorInfo::new(
-                "wmpvp.video",
-                "wmpvp",
-                "完美世界电竞社区视频",
-                ContentKind::Video,
-                vec!["news.wmpvp.com/community-", "id="],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "vid", "steam_id", "play_formats", "read_count", "like_count",
-                "reply_count", "tags", "width", "height",
-            ]),
-            ExtractorInfo::new(
-                "wmpvp.note",
-                "wmpvp",
-                "完美世界电竞社区图文",
-                ContentKind::Post,
-                vec!["news.wmpvp.com/community-", "id="],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "text", "images", "image_count", "read_count", "like_count", "tags",
-            ]),
-        ]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {

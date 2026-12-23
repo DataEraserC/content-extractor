@@ -12,6 +12,8 @@
 //! the matching URL; they are never placed in results, logs or errors.
 
 use std::fs::{self, OpenOptions};
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -255,7 +257,66 @@ impl ExtractContext for HostExtractContext {
         result
     }
 
+    fn resolve_redirect(&self, url: &str) -> Result<String> {
+        let client = reqwest::blocking::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map_err(|error| Error::http(format!("cannot build HTTP client: {error}")))?;
+        let mut current = url.to_string();
+        for _ in 0..10 {
+            let response = client
+                .get(&current)
+                .timeout(self.request_timeout(&current)?)
+                .send()
+                .map_err(|error| Error::http(format!("GET {current} failed: {error}")))?;
+            if response.status().is_redirection() {
+                if let Some(location) = response
+                    .headers()
+                    .get(reqwest::header::LOCATION)
+                    .and_then(|value| value.to_str().ok())
+                {
+                    let base = reqwest::Url::parse(&current)
+                        .map_err(|error| Error::http(format!("invalid URL {current}: {error}")))?;
+                    current = base
+                        .join(location)
+                        .map_err(|error| Error::http(format!("invalid redirect from {current}: {error}")))?
+                        .to_string();
+                    continue;
+                }
+            }
+            return Ok(current);
+        }
+        Err(Error::http(format!("too many redirects resolving {url}")))
+    }
+
+    fn cookie_file(&self) -> Result<Option<PathBuf>> {
+        let Some(jar) = self.cookie_jar.as_deref().filter(|text| !text.trim().is_empty()) else {
+            return Ok(None);
+        };
+        let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let path = self
+            .out_dir
+            .join(format!(".cookies-{}-{counter}.txt", std::process::id()));
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut file = options
+            .open(&path)
+            .map_err(|error| Error::io(format!("cannot create cookie file: {error}")))?;
+        if let Err(error) = file.write_all(jar.as_bytes()).and_then(|()| file.flush()) {
+            let _ = fs::remove_file(&path);
+            return Err(Error::io(format!("cannot write cookie file: {error}")));
+        }
+        Ok(Some(path))
+    }
+
+    fn sleep(&self, ms: u64) {
+        std::thread::sleep(std::time::Duration::from_millis(ms.min(self.remaining_ms())));
+    }
+
     fn remove_file(&self, path: &Path) {
+
         let confined = path.is_absolute()
             && path.starts_with(&self.out_dir)
             && !path

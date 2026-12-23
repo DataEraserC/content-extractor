@@ -33,6 +33,8 @@ use extractor_core::provider::{ state_of,
     Challenge, CheckOutcome, Poll, Provider,
 };
 use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::extract::ContentExtractor;
+use extractor_core::ytdlp::YtdlpExtractor;
 use extractor_core::ambient::Ambient;
 use extractor_core::cookies;
 use extractor_core::error::{Error, Result};
@@ -95,6 +97,13 @@ impl Provider for Douyin {
                 CredentialUse::Enhances,
             ),
         ]
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        self.extractors()
+            .into_iter()
+            .map(|descriptor| Arc::new(YtdlpExtractor::new(descriptor)) as Arc<dyn ContentExtractor>)
+            .collect()
     }
 
     fn info(&self) -> ChannelInfo {

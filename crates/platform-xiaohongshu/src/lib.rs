@@ -34,8 +34,11 @@
 
 use std::sync::Arc;
 
+pub mod content;
+
 use extractor_core::ambient::Ambient;
-use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::extract::ContentExtractor;
+use extractor_core::content::ExtractorInfo;
 use extractor_core::cookies;
 use extractor_core::error::Result;
 use extractor_core::model::{ChannelInfo, MethodInfo, MethodKind};
@@ -65,56 +68,11 @@ impl Default for Xiaohongshu {
 
 impl Provider for Xiaohongshu {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![
-            ExtractorInfo::new(
-                "xiaohongshu.note",
-                "xiaohongshu",
-                "小红书图文笔记",
-                ContentKind::Post,
-                vec!["xiaohongshu.com"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "note_id",
-                "xsec_token",
-                "author",
-                "author_id",
-                "avatar",
-                "text",
-                "images",
-                "image_count",
-                "liked_count",
-                "collected_count",
-                "comment_count",
-                "share_count",
-                "tags",
-                "ip_location",
-                "created_at",
-            ]),
-            ExtractorInfo::new(
-                "xiaohongshu.video",
-                "xiaohongshu",
-                "小红书视频笔记",
-                ContentKind::Video,
-                vec!["xiaohongshu.com"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "note_id",
-                "xsec_token",
-                "author",
-                "author_id",
-                "duration",
-                "video_url",
-                "thumbnail",
-                "liked_count",
-                "collected_count",
-                "comment_count",
-                "share_count",
-                "tags",
-                "created_at",
-            ]),
-        ]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {

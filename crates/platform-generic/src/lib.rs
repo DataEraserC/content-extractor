@@ -17,10 +17,13 @@
 
 use std::sync::Arc;
 
+pub mod content;
+
 use serde_json::Value;
 
+use extractor_core::extract::ContentExtractor;
 use extractor_core::provider::{require_method, Challenge, CheckOutcome, Provider};
-use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::content::ExtractorInfo;
 use extractor_core::ambient::Ambient;
 use extractor_core::cookies;
 use extractor_core::error::Result;
@@ -50,28 +53,11 @@ impl Default for Generic {
 
 impl Provider for Generic {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![
-            ExtractorInfo::new(
-                "generic.file",
-                "generic",
-                "直链文件",
-                ContentKind::File,
-                // Advisory only: the host also checks the extension/MIME, so a
-                // bare http prefix is enough to put this on the candidate list.
-                vec!["http"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec!["content_type", "bytes"]),
-            ExtractorInfo::new(
-                "generic.ytdlp",
-                "generic",
-                "yt-dlp（任意站点视频/音频）",
-                ContentKind::Video,
-                vec!["http"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec!["extractor_key", "formats", "subtitles"]),
-        ]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {

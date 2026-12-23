@@ -40,9 +40,12 @@
 
 use std::sync::Arc;
 
+pub mod content;
+
 use serde_json::{json, Value};
 
-use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
+use extractor_core::extract::ContentExtractor;
+use extractor_core::content::ExtractorInfo;
 use extractor_core::provider::{
     code_of, data_of, harvest, jar_header, jar_of, merge_jar, message_of, require_method,
     state_of, state_set, state_str, str_param, Challenge, CheckOutcome, Poll, Provider,
@@ -95,60 +98,11 @@ impl Default for Bilibili {
 
 impl Provider for Bilibili {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![
-            ExtractorInfo::new(
-                "bilibili.video",
-                "bilibili",
-                "哔哩哔哩视频",
-                ContentKind::Video,
-                vec!["bilibili.com/video/"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "bvid", "aid", "cid", "pages", "view_count", "danmaku_count", "uploader_id",
-            ]),
-            ExtractorInfo::new(
-                "bilibili.article",
-                "bilibili",
-                "哔哩哔哩专栏文章",
-                ContentKind::Article,
-                vec!["bilibili.com/read/"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "cvid", "author_id", "text", "images", "word_count",
-                "view_count", "like_count", "coin_count", "favorite_count", "collection",
-            ]),
-            ExtractorInfo::new(
-                "bilibili.opus",
-                "bilibili",
-                "哔哩哔哩动态/图文",
-                ContentKind::Post,
-                vec!["bilibili.com/opus/"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec![
-                "opus_id", "author_id", "text", "images", "view_count", "like_count",
-            ]),
-            ExtractorInfo::new(
-                "bilibili.audio",
-                "bilibili",
-                "哔哩哔哩音频",
-                ContentKind::Audio,
-                vec!["bilibili.com/audio/"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec!["auid", "lyric", "duration"]),
-            ExtractorInfo::new(
-                "bilibili.live",
-                "bilibili",
-                "哔哩哔哩直播",
-                ContentKind::Live,
-                vec!["live.bilibili.com/"],
-                CredentialUse::Enhances,
-            )
-            .with_metadata_keys(vec!["room_id", "live_status", "area_name"]),
-        ]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {

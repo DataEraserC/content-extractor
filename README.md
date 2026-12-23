@@ -94,17 +94,21 @@ not schema — `title`, `author`, `id`, `url`, `description`, `duration`,
 kernel, the tools or the UI. An article adds `text`, `images`, `word_count`,
 `cvid`; a replay adds `map_name`, `mode`, `round`, `players`.
 
+Every advertised extractor now has a native Rust implementation (`content_extractors()`); there is no advertised-but-missing path left.
+
 | extractor | kind | notes |
 |---|---|---|
-| `bilibili.video` | video | yt-dlp owns the player protocol; login raises quality |
+| `bilibili.video` | video | native yt-dlp wrapper; login raises quality |
 | `bilibili.article` | article | `/read/cv…`; parses `__INITIAL_STATE__.detail.modules`, emits Markdown + images |
 | `bilibili.opus` | post | `/opus/…`; same renderer, distinct id and metadata |
-| `bilibili.audio` / `.live` | audio / live | advertised descriptors |
-| `wmpvp.video` / `wmpvp.note` | video / post | one public JSON API; CDN needs a `Referer` |
-| `twitter.tweet` / `twitter.video` | post / video | `/status/<id>` is ambiguous, both tie; native Rust extractor: FxTwitter public JSON + direct `video.twimg.com` MP4, yt-dlp fallback for HLS-only |
-| `astralparty.replay` | replay | public protobuf match file; **the file is the deliverable** |
-| `generic.file` | file | direct links, content-type decides the extension |
-| `generic.ytdlp` | video | yt-dlp's 1800-site catalogue as the long tail |
+| `bilibili.audio` / `.live` | audio / live | native yt-dlp wrapper |
+| `wmpvp.video` / `wmpvp.note` | video / post | native: one public JSON API; CDN needs a `Referer` |
+| `twitter.tweet` / `twitter.video` | post / video | `/status/<id>` is ambiguous, both tie; FxTwitter public JSON + direct `video.twimg.com` MP4, yt-dlp fallback for HLS-only |
+| `xiaohongshu.note` / `xiaohongshu.video` | post / video | native: `__INITIAL_STATE__.note.noteDetailMap` for notes, yt-dlp for video; share-link redirects resolve through the host |
+| `astralparty.replay` | replay | native protobuf match parser; **the file is the deliverable** |
+| `generic.file` | file | native direct-link downloader, content-type decides the extension |
+| `generic.ytdlp` | video | native yt-dlp wrapper for the long tail |
+| `youtube.*`, `douyin.*`, `tencent.video`, `iqiyi.video`, `youku.video` | video / audio / post / playlist | native yt-dlp wrappers for the existing descriptors |
 
 ### Articles are not videos
 
@@ -118,8 +122,9 @@ plus the pictures. `params: {"images": false}` skips the downloads.
 Three details that matter: the state blob is brace-matched rather than
 regex-truncated (it contains semicolons inside strings); 19-digit opus ids are
 read from the raw text because `JSON.parse` rounds them; and bilibili serves a
-3 KB shell page for most datacentre requests, so the fetch retries with jitter
-until the real page arrives instead of reporting the site as unsupported.
+3 KB shell page for most datacentre requests, so the fetch retries with bounded backoff
+(through the host's `ExtractContext::sleep`) until the real page arrives instead
+of reporting the site as unsupported.
 
 ### Game replays
 
@@ -156,8 +161,7 @@ Credentials are scoped to the **host**, which is a separate question from which
 extractor runs: an article and a video on bilibili share one jar. Native
 extractors receive a `Cookie:` header built by `extractor-core::cookies` with
 domain/path/secure/expiry filtering, so a cookie for one site never rides along
-to another; the remaining JS extractors use the same rules in
-`hosts/dsh/lib/content/cookies.js`. The header is a credential:
+to another; the legacy JS extractors in `hosts/dsh/lib/content/` use the same rules for DSH fallback. The header is a credential:
 it goes into the request and never into a result, metadata, or log.
 
 ## Login: platform × method

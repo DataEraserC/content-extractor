@@ -335,6 +335,12 @@ impl Service {
         self.registry.extractor(id).cloned()
     }
 
+    /// Whether an advertised extractor has a native implementation linked in.
+    #[must_use]
+    pub fn has_native_content_extractor(&self, id: &str) -> bool {
+        self.registry.content_extractor(id).is_ok()
+    }
+
     /// Run one explicitly chosen content extractor with real effects.
     ///
     /// The state root supplies credentials (only when the extractor's

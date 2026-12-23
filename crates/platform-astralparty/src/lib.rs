@@ -27,9 +27,13 @@
 
 use std::sync::Arc;
 
+pub mod content;
+
 use serde_json::Value;
 
 use extractor_core::ambient::Ambient;
+use extractor_core::extract::ContentExtractor;
+#[allow(unused_imports)]
 use extractor_core::content::{ContentKind, CredentialUse, ExtractorInfo};
 use extractor_core::cookies;
 use extractor_core::error::Result;
@@ -79,19 +83,11 @@ pub fn replay_url(id: &str, region: &str) -> String {
 
 impl Provider for AstralParty {
     fn extractors(&self) -> Vec<ExtractorInfo> {
-        vec![ExtractorInfo::new(
-            "astralparty.replay",
-            "astralparty",
-            "吉星派对对局回放文件",
-            ContentKind::Replay,
-            // Both the bare-id form (host resolves it) and the CDN URL form.
-            vec!["feimogames.com/prod/"],
-            CredentialUse::None,
-        )
-        .with_metadata_keys(vec![
-            "region", "room_id", "room_name", "map_id", "map_name", "mode",
-            "round", "state", "frame_count", "started_at", "players",
-        ])]
+        content::descriptors()
+    }
+
+    fn content_extractors(&self) -> Vec<Arc<dyn ContentExtractor>> {
+        content::implementations()
     }
 
     fn info(&self) -> ChannelInfo {

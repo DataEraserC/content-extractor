@@ -442,19 +442,17 @@ mod tests {
     }
 
     #[test]
-    fn extract_falls_through_only_when_no_native_implementation_exists() {
-        let response = dispatch(&json!({
-            "op": "extract",
-            "extractor": "bilibili.article",
-            "url": "https://www.bilibili.com/read/cv1/",
-            "outDir": "/tmp"
-        }));
-        assert_eq!(response["ok"], json!(false));
-        assert_eq!(response["error"]["kind"], json!("channel"));
-        assert!(response["error"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("no native content implementation"));
+    fn every_advertised_extractor_has_a_native_implementation() {
+        let service = Service::discover();
+        let extractors = service.extractors();
+        assert!(!extractors.is_empty());
+        for descriptor in &extractors {
+            assert!(
+                service.has_native_content_extractor(descriptor.id),
+                "{} is advertised but has no native content implementation",
+                descriptor.id
+            );
+        }
     }
 
     #[test]

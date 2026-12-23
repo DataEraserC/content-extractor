@@ -150,6 +150,24 @@ pub trait ExtractContext {
     /// Remove `path` if it exists (confined to [`Self::out_dir`]).
     fn remove_file(&self, _path: &Path) {}
 
+    /// Resolve the final URL after HTTP redirects. Hosts that cannot expose
+    /// redirect targets return the input unchanged.
+    fn resolve_redirect(&self, url: &str) -> Result<String> {
+        Ok(url.to_string())
+    }
+
+    /// Materialize the active credential as a private Netscape cookie file for
+    /// an external tool, or `None` when the host has no credential/effect seam.
+    /// The caller must pass the returned path to [`Self::remove_file`] when it
+    /// is done so the secret does not linger in the output directory.
+    fn cookie_file(&self) -> Result<Option<std::path::PathBuf>> {
+        Ok(None)
+    }
+
+    /// Ask the host to wait between retries, without exceeding the overall
+    /// request deadline. Hosts without a clock seam return immediately.
+    fn sleep(&self, _ms: u64) {}
+
     /// Run an external dependency with a hard deadline. The extractor owns the
     /// argv and parses stdout; the host resolves the binary and enforces the
     /// timeout. Default: this host has no tool runner.

@@ -65,6 +65,7 @@ pub mod registry;
 pub mod session;
 pub mod store;
 pub mod util;
+pub mod ytdlp;
 
 use std::sync::Arc;
 
