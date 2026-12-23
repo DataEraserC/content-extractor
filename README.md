@@ -277,6 +277,22 @@ Every response is `{"ok":true,"result":…}` or
   rather than decrypting the profile's SQLite — the latter needs three more
   dependencies and breaks when browser and reader are on different machines.
 
+## CCB plugin host
+
+`crates/ccb-plugin` builds `ccb-plugin-content-extractor`, an external ChatChatBridge
+(CCB) plugin process speaking the stdio JSON plugin wire protocol v2. It links the
+same `extractor-abi::Service` as `cx` and the DSH host.
+
+- flake output: `nix build .#ccb-plugin` (wraps PATH with `yt-dlp` and `ffmpeg`)
+- Curated tools: `content:extractors`, `content:candidates` (permission char `r`),
+  `content:extract` (permission char `s`, explicit `extractor` required, default
+  timeout 300s, outputs under `--out-root` unless an absolute `out_dir` is passed)
+- human command: `/content help | extractors | candidates <url> | extract <extractor> <url-or-id> [out_dir]`
+- configured in `~/nix-config` CCB module (`content-extractor.packages.${system}.ccb-plugin`)
+  and launched by CCB gateway via `[[plugins]] plugin_id = "content.extractor"`
+
+The plugin writes protocol JSON only to stdout; diagnostics go to stderr.
+
 ## Build
 
 ```sh

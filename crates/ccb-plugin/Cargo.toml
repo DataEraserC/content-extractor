@@ -1,0 +1,16 @@
+[package]
+name = "content-extractor-ccb-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "CCB external plugin host for content-extractor: tool + /content command"
+
+[[bin]]
+name = "ccb-plugin-content-extractor"
+path = "src/main.rs"
+
+[dependencies]
+extractor-abi = { path = "../extractor-abi" }
+extractor-core = { workspace = true }
+serde_json = { workspace = true }

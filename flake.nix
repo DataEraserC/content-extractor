@@ -99,6 +99,29 @@
             doCheck = false;
           });
 
+          # CCB external plugin process: stdio JSON wire v2, three Curated
+          # tools and a `/content` human command. Video extractors shell out to
+          # yt-dlp/ffmpeg, so wrap PATH with those runtime deps rather than
+          # relying on the gateway's environment.
+          ccb-plugin = pkgs.rustPlatform.buildRustPackage (common // {
+            pname = "ccb-plugin-content-extractor";
+            inherit cargoLock;
+
+            buildType = "release";
+            cargoBuildFlags = [ "-p" "content-extractor-ccb-plugin" ];
+
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+            postInstall = ''
+              wrapProgram $out/bin/ccb-plugin-content-extractor \
+                --prefix PATH : ${lib.makeBinPath [ pkgs.yt-dlp pkgs.ffmpeg ]}
+            '';
+
+            meta = meta // {
+              description = "CCB plugin host for content-extractor (tools + /content command)";
+              mainProgram = "ccb-plugin-content-extractor";
+            };
+          });
+
           # The DeepSeek Harness host: the cordis plugin, its Web UI page and
           # the koffi FFI loader, packaged as an npm bundle with the matching
           # `libextractor.so` beside it. Other harnesses get a sibling host
